@@ -1,0 +1,5 @@
+/runs/
+/bin/
+*.mp4
+*.exe
+.env

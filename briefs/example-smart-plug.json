@@ -1,0 +1,38 @@
+{
+  "brand": "Example Home",
+  "product": "Smart Plug Mini",
+  "facts": [
+    "Plugs into a standard US wall outlet",
+    "Connects over 2.4 GHz Wi-Fi",
+    "Controlled from the Example Home app"
+  ],
+  "approved_claims": [
+    { "id": "c1", "text": "Works with the free app on iPhone and Android" },
+    { "id": "c2", "text": "Set schedules and timers for any plugged-in device" },
+    { "id": "c3", "text": "Shows how much energy a plugged-in device uses" },
+    { "id": "c4", "text": "Small enough that it doesn't block the second socket" }
+  ],
+  "creator": {
+    "name": "[Creator name]",
+    "niche": "Smart home",
+    "voice": "Calm, friendly and practical; explains things like a helpful neighbor",
+    "look": "[to be designed]"
+  },
+  "variants": 3,
+  "seconds": 30,
+  "aspect_ratio": "9:16",
+  "scripts": [
+    {
+      "hook": "Want your lamp on a schedule? Here's the easiest way.",
+      "body": "Plug this smart plug into the wall, plug your lamp into it, and open the free app on iPhone or Android. Set a schedule or a timer, and it runs on its own. It's small enough that it won't block the second socket.",
+      "cta": "Tap the link to see how it works.",
+      "claim_ids": ["c1", "c2", "c4"]
+    },
+    {
+      "hook": "Which device is quietly using the most power?",
+      "body": "Here's a simple way to find out. Plug the device into this smart plug, and the app shows how much energy it uses. Then set a timer so it switches off when nobody needs it.",
+      "cta": "Check the link to learn more.",
+      "claim_ids": ["c3", "c2"]
+    }
+  ]
+}
