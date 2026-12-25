@@ -183,11 +183,11 @@ func TestScriptsVideosAndSpend(t *testing.T) {
 
 	// Three videos: one done (cost below estimate), one failed, one skipped.
 	var ids []int64
-	for _, est := range []float64{0.5, 0.25, 0.75} {
+	for i, est := range []float64{0.5, 0.25, 0.75} {
 		var v store.Video
 		err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 			var err error
-			v, err = s.CreateVideo(ctx, tx, saved[0].ID, "infinitetalk", est)
+			v, _, err = s.CreateVideo(ctx, tx, saved[0].ID, fmt.Sprintf("vendor%d", i), est)
 			return err
 		})
 		if err != nil || v.Status != "queued" || v.EstimateUSD != est {
@@ -285,9 +285,9 @@ func TestStartVideoEnforcesCap(t *testing.T) {
 	// $0.10 + $0.20 fits a $0.30 cap exactly (no float rounding skip);
 	// the next $0.10 does not.
 	var ids []int64
-	for _, est := range []float64{0.1, 0.2, 0.1} {
+	for i, est := range []float64{0.1, 0.2, 0.1} {
 		err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-			v, err := s.CreateVideo(ctx, tx, sc[0].ID, "mock", est)
+			v, _, err := s.CreateVideo(ctx, tx, sc[0].ID, fmt.Sprintf("mock%d", i), est)
 			ids = append(ids, v.ID)
 			return err
 		})

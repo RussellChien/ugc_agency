@@ -276,3 +276,41 @@ func waitFor(t *testing.T, cond func() bool) {
 		time.Sleep(100 * time.Millisecond)
 	}
 }
+
+func TestOnlyLocalHostNamesAnswered(t *testing.T) {
+	srv, err := web.New(nil, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	cases := []struct {
+		host string
+		want int
+	}{
+		// A rebinding attack arrives with the attacker's domain as Host, and
+		// a "same-origin" Sec-Fetch-Site because the page shares that origin.
+		{"evil.example:8080", http.StatusForbidden},
+		{"192.168.1.20:8080", http.StatusForbidden},
+		{"127.0.0.1:8080", http.StatusSeeOther},
+		{"localhost:8080", http.StatusSeeOther},
+		{"[::1]:8080", http.StatusSeeOther},
+	}
+	for _, c := range cases {
+		req := httptest.NewRequest(http.MethodGet, "http://"+c.host+"/", nil)
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != c.want {
+			t.Errorf("Host %s: got %d, want %d", c.host, rec.Code, c.want)
+		}
+	}
+	// The same for a form post that would spend money.
+	req := httptest.NewRequest(http.MethodPost, "http://evil.example:8080/briefs/1/videos", strings.NewReader("vendor=mock"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("rebinding POST: got %d, want 403", rec.Code)
+	}
+}

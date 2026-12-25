@@ -45,15 +45,15 @@ func run(args []string) error {
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
 	switch args[0] {
 	case "migrate":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
 		return migrate(ctx)
 	case "serve":
-		return serve(ctx, logger, args[1:])
+		return serve(logger, args[1:])
 	default:
 		return fmt.Errorf("unknown command %q\n%s", args[0], usage)
 	}
@@ -78,7 +78,7 @@ func migrate(ctx context.Context) error {
 	return nil
 }
 
-func serve(ctx context.Context, logger *slog.Logger, args []string) error {
+func serve(logger *slog.Logger, args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	addr := fs.String("addr", "127.0.0.1:8080", "address to listen on (keep it on 127.0.0.1: the tool has no login)")
 	scripts := fs.String("scripts", "template", "script writer: template (free stand-in) or claude")
@@ -86,6 +86,7 @@ func serve(ctx context.Context, logger *slog.Logger, args []string) error {
 	vendors := fs.String("vendors", "mock,mock2,infinitetalk", "vendors offered on the brief page")
 	outDir := fs.String("out", "runs", "folder for generated videos")
 	workers := fs.Int("workers", 2, "jobs to run at once")
+	assets := fs.String("assets", "assets", "folder holding creators' face images; only files in it can be uploaded to vendors")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -111,6 +112,10 @@ func serve(ctx context.Context, logger *slog.Logger, args []string) error {
 		}
 	}
 
+	// First Ctrl-C: stop taking new work and let running jobs finish.
+	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stopSignals()
+
 	pool, err := db.Open(ctx, os.Getenv("DATABASE_URL"))
 	if err != nil {
 		return err
@@ -118,23 +123,30 @@ func serve(ctx context.Context, logger *slog.Logger, args []string) error {
 	defer pool.Close()
 	s := store.New(pool)
 
+	// Vendors get face images only from the assets folder.
+	vendorFactory := func(ctx context.Context, name string, settings vendor.Settings) (vendor.Generator, error) {
+		resolved, err := vendor.ResolveAssets(*assets, settings)
+		if err != nil {
+			return nil, err
+		}
+		return vendor.New(ctx, name, resolved)
+	}
+
 	jobClient, err := jobs.NewClient(pool, jobs.Config{
-		Store: s, Writer: writer, Source: *scripts, Vendors: vendor.New,
+		Store: s, Writer: writer, Source: *scripts, Vendors: vendorFactory,
 		OutDir: *outDir, Logger: logger, Workers: *workers,
 	})
 	if err != nil {
 		return fmt.Errorf("job runner: %w (did you run ugc migrate?)", err)
 	}
-	if err := jobClient.Start(ctx); err != nil {
+	// Start with a context Ctrl-C doesn't cancel: cancelling it would stop
+	// running jobs at once, abandoning videos a vendor is already billing.
+	if err := jobClient.Start(context.WithoutCancel(ctx)); err != nil {
 		return fmt.Errorf("start job runner: %w (did you run ugc migrate?)", err)
 	}
-	defer func() {
-		c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		jobClient.Stop(c)
-	}()
+	go jobs.SweepStuckVideos(ctx, s, 5*time.Minute, logger)
 
-	srv, err := web.New(s, jobClient, vendor.New, vendorNames, logger)
+	srv, err := web.New(s, jobClient, vendorFactory, vendorNames, logger)
 	if err != nil {
 		return err
 	}
@@ -143,13 +155,29 @@ func serve(ctx context.Context, logger *slog.Logger, args []string) error {
 	go func() { errc <- httpSrv.ListenAndServe() }()
 	logger.Info("serving", "url", "http://"+*addr, "scripts", *scripts, "vendors", vendorNames)
 
+	var serveErr error
 	select {
-	case err := <-errc:
-		return err
+	case serveErr = <-errc:
 	case <-ctx.Done():
-		logger.Info("shutting down")
-		c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		return httpSrv.Shutdown(c)
 	}
+	stopSignals()
+	c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	httpSrv.Shutdown(c)
+	cancel()
+
+	// Second Ctrl-C: cancel running jobs instead of waiting for them.
+	logger.Info("waiting for running jobs to finish; press Ctrl-C again to cancel them")
+	force, stopForce := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stopForce()
+	if err := jobClient.Stop(force); err != nil {
+		logger.Warn("cancelling running jobs")
+		c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		jobClient.StopAndCancel(c)
+	}
+	logger.Info("stopped")
+	if errors.Is(serveErr, http.ErrServerClosed) {
+		return nil
+	}
+	return serveErr
 }

@@ -12,6 +12,7 @@ import (
 	"html/template"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -83,8 +84,11 @@ func New(s *store.Store, jobClient *river.Client[pgx.Tx], vendors jobs.VendorFac
 	return srv, nil
 }
 
-// Handler returns the routes, wrapped in Go's cross-origin protection so a
-// website open in the same browser can't submit forms here (and spend money).
+// Handler returns the routes behind two guards: requests must be addressed
+// to this computer by name (localhost, 127.0.0.1 or ::1), and Go's
+// cross-origin protection refuses form posts from other sites. Together they
+// stop a website open in the same browser, including one that points its own
+// domain at 127.0.0.1 (DNS rebinding), from reading pages or spending money.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/briefs", http.StatusSeeOther) })
@@ -102,7 +106,23 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /briefs/{id}/videos", s.makeVideos)
 	static, _ := fs.Sub(staticFS, "static")
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
-	return http.NewCrossOriginProtection().Handler(mux)
+	return localOnly(http.NewCrossOriginProtection().Handler(mux))
+}
+
+// localOnly refuses requests whose Host header isn't a loopback name.
+func localOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := r.Host
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		host = strings.Trim(host, "[]")
+		if ip := net.ParseIP(host); !strings.EqualFold(host, "localhost") && (ip == nil || !ip.IsLoopback()) {
+			http.Error(w, "This tool only answers requests addressed to localhost or 127.0.0.1.", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // ---- Creators ----
@@ -355,11 +375,16 @@ func (s *Server) writeScripts(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	if err := jobs.EnqueueWriteScripts(r.Context(), s.Jobs, id); err != nil {
+	queued, err := jobs.EnqueueWriteScripts(r.Context(), s.Jobs, id)
+	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	s.redirect(w, r, fmt.Sprintf("/briefs/%d", id), "Writing scripts…")
+	msg := "Writing scripts…"
+	if !queued {
+		msg = "Scripts are already being written for this brief."
+	}
+	s.redirect(w, r, fmt.Sprintf("/briefs/%d", id), msg)
 }
 
 func (s *Server) makeVideos(w http.ResponseWriter, r *http.Request) {
@@ -380,7 +405,7 @@ func (s *Server) makeVideos(w http.ResponseWriter, r *http.Request) {
 		s.redirect(w, r, fmt.Sprintf("/briefs/%d", id), "Choose a vendor")
 		return
 	}
-	n, err := jobs.EnqueueVideos(r.Context(), s.Store, s.Jobs, s.Vendors, id, name)
+	n, existing, err := jobs.EnqueueVideos(r.Context(), s.Store, s.Jobs, s.Vendors, id, name)
 	if errors.Is(err, store.ErrNotFound) {
 		s.fail(w, err)
 		return
@@ -390,7 +415,11 @@ func (s *Server) makeVideos(w http.ResponseWriter, r *http.Request) {
 		s.redirect(w, r, fmt.Sprintf("/briefs/%d", id), "Couldn't queue videos: "+err.Error())
 		return
 	}
-	s.redirect(w, r, fmt.Sprintf("/briefs/%d", id), fmt.Sprintf("Queued %d video(s) with %s", n, name))
+	msg := fmt.Sprintf("Queued %d video(s) with %s", n, name)
+	if existing > 0 {
+		msg += fmt.Sprintf("; %d script(s) already had one and were skipped", existing)
+	}
+	s.redirect(w, r, fmt.Sprintf("/briefs/%d", id), msg)
 }
 
 // ---- Helpers ----

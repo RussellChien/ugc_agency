@@ -13,7 +13,7 @@
 <fieldset><legend>Open model (InfiniteTalk)</legend>
 <p class="hint">Choices only. API keys stay in environment variables.</p>
 {{with .Input.VendorSettings.InfiniteTalk}}
-<label>Face image path <input name="face_image" value="{{.FaceImage}}" placeholder="assets/nova-face.png"></label>
+<label>Face image file in the assets folder <input name="face_image" value="{{.FaceImage}}" placeholder="nova.png"></label>
 <label>ElevenLabs voice ID <input name="voice_id" value="{{.VoiceID}}"></label>
 <label>Voice model <input name="voice_model" value="{{.VoiceModel}}"></label>
 <label>Size <select name="size">

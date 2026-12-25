@@ -72,6 +72,9 @@ func (in CreatorInput) validate() error {
 	if strings.TrimSpace(in.Niche) == "" {
 		p = append(p, "niche is required")
 	}
+	if err := vendor.CheckFaceImageName(in.VendorSettings.InfiniteTalk.FaceImage); err != nil {
+		p = append(p, err.Error())
+	}
 	if len(p) > 0 {
 		return &ValidationError{Problems: p}
 	}
@@ -342,6 +345,21 @@ func (s *Store) AddScripts(ctx context.Context, briefID int64, source string, sc
 	}
 	var out []Script
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		var err error
+		out, err = s.AddScriptsTx(ctx, tx, briefID, source, scripts, problems)
+		return err
+	})
+	return out, err
+}
+
+// AddScriptsTx is AddScripts inside the caller's transaction, so the scripts
+// and the job that wrote them can be committed together.
+func (s *Store) AddScriptsTx(ctx context.Context, tx pgx.Tx, briefID int64, source string, scripts []core.Script, problems [][]string) ([]Script, error) {
+	if len(problems) != len(scripts) {
+		return nil, fmt.Errorf("AddScripts: %d scripts but %d problem lists", len(scripts), len(problems))
+	}
+	var out []Script
+	{
 		for i, sc := range scripts {
 			p := problems[i]
 			if p == nil {
@@ -355,13 +373,12 @@ func (s *Store) AddScripts(ctx context.Context, briefID int64, source string, sc
 			if err := tx.QueryRow(ctx, `INSERT INTO scripts (brief_id, hook, body, cta, claim_codes, source, problems)
 				VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, created_at`,
 				briefID, sc.Hook, sc.Body, sc.CTA, codes, source, p).Scan(&row.ID, &row.CreatedAt); err != nil {
-				return err
+				return nil, err
 			}
 			out = append(out, row)
 		}
-		return nil
-	})
-	return out, err
+	}
+	return out, nil
 }
 
 const scriptCols = `id, brief_id, hook, body, cta, claim_codes, source, problems, created_at`
@@ -409,22 +426,30 @@ type Video struct {
 	FilePath    string
 	Error       string
 	CreatedAt   time.Time
+	StartedAt   *time.Time
 	FinishedAt  *time.Time
 }
 
-const videoCols = `id, script_id, vendor, model, status, estimate_usd::float8, cost_usd::float8, file_path, error, created_at, finished_at`
+const videoCols = `id, script_id, vendor, model, status, estimate_usd::float8, cost_usd::float8, file_path, error, created_at, started_at, finished_at`
 
 func scanVideo(row pgx.Row) (Video, error) {
 	var v Video
-	err := row.Scan(&v.ID, &v.ScriptID, &v.Vendor, &v.Model, &v.Status, &v.EstimateUSD, &v.CostUSD, &v.FilePath, &v.Error, &v.CreatedAt, &v.FinishedAt)
+	err := row.Scan(&v.ID, &v.ScriptID, &v.Vendor, &v.Model, &v.Status, &v.EstimateUSD, &v.CostUSD, &v.FilePath, &v.Error, &v.CreatedAt, &v.StartedAt, &v.FinishedAt)
 	return v, notFound(err)
 }
 
-// CreateVideo queues a video row. Pass a transaction as q to create it
-// together with its job.
-func (s *Store) CreateVideo(ctx context.Context, q pgx.Tx, scriptID int64, vendorName string, estimateUSD float64) (Video, error) {
-	return scanVideo(q.QueryRow(ctx, `INSERT INTO videos (script_id, vendor, estimate_usd) VALUES ($1, $2, $3) RETURNING `+videoCols,
-		scriptID, vendorName, estimateUSD))
+// CreateVideo queues a video row inside the caller's transaction, so it can
+// be created together with its job. created is false, with no error, when
+// the script already has a queued, running or finished video from this
+// vendor: queuing again never pays twice for the same video.
+func (s *Store) CreateVideo(ctx context.Context, tx pgx.Tx, scriptID int64, vendorName string, estimateUSD float64) (v Video, created bool, err error) {
+	v, err = scanVideo(tx.QueryRow(ctx, `INSERT INTO videos (script_id, vendor, estimate_usd) VALUES ($1, $2, $3)
+		ON CONFLICT (script_id, vendor) WHERE status IN ('queued', 'running', 'done') DO NOTHING
+		RETURNING `+videoCols, scriptID, vendorName, estimateUSD))
+	if errors.Is(err, ErrNotFound) {
+		return Video{}, false, nil
+	}
+	return v, err == nil, err
 }
 
 // GetVideo returns one video.
@@ -465,7 +490,7 @@ func (s *Store) StartVideo(ctx context.Context, id int64) (started bool, reason 
 				return err
 			}
 		}
-		if _, err := tx.Exec(ctx, `UPDATE videos SET status = 'running' WHERE id = $1`, id); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE videos SET status = 'running', started_at = now() WHERE id = $1`, id); err != nil {
 			return err
 		}
 		started = true
@@ -474,17 +499,48 @@ func (s *Store) StartVideo(ctx context.Context, id int64) (started bool, reason 
 	return started, reason, err
 }
 
+// ErrWrongState is returned when a video can't move to the requested status
+// from the one it is in (for example, finishing a video that was already
+// marked failed by the stuck-video sweep).
+var ErrWrongState = errors.New("video is not in a state that allows this change")
+
 // FinishVideo records the outcome of a video: done (with model, cost and
-// file), failed (with error) or skipped (with the reason in error).
+// file) or failed (with error) for a running video; failed also for a queued
+// video that never started; skipped (with the reason in error) for a queued
+// video.
 func (s *Store) FinishVideo(ctx context.Context, id int64, status, model string, costUSD float64, filePath, errMsg string) error {
+	var from []string
 	switch status {
-	case "done", "failed", "skipped":
+	case "done":
+		from = []string{"running"}
+	case "failed":
+		from = []string{"running", "queued"}
+	case "skipped":
+		from = []string{"queued"}
 	default:
 		return fmt.Errorf("FinishVideo: bad status %q", status)
 	}
-	_, err := s.Pool.Exec(ctx, `UPDATE videos SET status = $2, model = $3, cost_usd = $4, file_path = $5, error = $6, finished_at = now()
-		WHERE id = $1`, id, status, model, costUSD, filePath, errMsg)
-	return err
+	tag, err := s.Pool.Exec(ctx, `UPDATE videos SET status = $2, model = $3, cost_usd = $4, file_path = $5, error = $6, finished_at = now()
+		WHERE id = $1 AND status = ANY($7)`, id, status, model, costUSD, filePath, errMsg, from)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("video %d to %s: %w", id, status, ErrWrongState)
+	}
+	return nil
+}
+
+// FailStuckVideos marks videos that have been running longer than maxAge as
+// failed. A video only stays running that long if the process making it
+// stopped mid-render, since its job has a shorter time limit. It returns how
+// many were marked.
+func (s *Store) FailStuckVideos(ctx context.Context, maxAge time.Duration) (int64, error) {
+	tag, err := s.Pool.Exec(ctx, `UPDATE videos
+		SET status = 'failed', finished_at = now(),
+			error = 'interrupted: the worker stopped before this video finished; the vendor may still have billed it'
+		WHERE status = 'running' AND started_at < now() - make_interval(secs => $1)`, maxAge.Seconds())
+	return tag.RowsAffected(), err
 }
 
 // ListVideos returns all videos for a brief's scripts, oldest first.
@@ -507,12 +563,13 @@ func (s *Store) ListVideos(ctx context.Context, briefID int64) ([]Video, error) 
 }
 
 // spendSQL totals what a brief's videos have cost or are committed to: for
-// each video that ran or is running, the larger of its cost and its estimate
-// (a vendor may report no cost for a video it bills, and a failed video may
-// still be billed). Skipped and queued videos count nothing.
+// each video that started (running, done, or failed after starting), the
+// larger of its cost and its estimate (a vendor may report no cost for a
+// video it bills, and a failed video may still be billed). Queued, skipped
+// and never-started videos count nothing.
 const spendSQL = `SELECT coalesce(sum(greatest(v.cost_usd, v.estimate_usd)), 0)::float8
 	FROM videos v JOIN scripts s ON s.id = v.script_id
-	WHERE s.brief_id = $1 AND v.status IN ('running', 'done', 'failed')`
+	WHERE s.brief_id = $1 AND v.started_at IS NOT NULL AND v.status IN ('running', 'done', 'failed')`
 
 // BriefSpendUSD is what a brief's videos have cost or are committed to.
 func (s *Store) BriefSpendUSD(ctx context.Context, briefID int64) (float64, error) {

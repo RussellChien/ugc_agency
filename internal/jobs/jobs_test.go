@@ -63,10 +63,16 @@ type env struct {
 // start runs a real River client on the test database.
 func start(t *testing.T, writer scriptgen.Writer, v fakeVendor) env {
 	t.Helper()
+	return startWith(t, writer, factory(v))
+}
+
+// startWith runs a real River client whose workers use vf.
+func startWith(t *testing.T, writer scriptgen.Writer, vf jobs.VendorFactory) env {
+	t.Helper()
 	pool := dbtest.Pool(t, "jobs")
 	s := store.New(pool)
 	out := t.TempDir()
-	client, err := jobs.NewClient(pool, jobs.Config{Store: s, Writer: writer, Source: "template", Vendors: factory(v), OutDir: out})
+	client, err := jobs.NewClient(pool, jobs.Config{Store: s, Writer: writer, Source: "template", Vendors: vf, OutDir: out})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +128,7 @@ func TestWriteScripts(t *testing.T) {
 	ctx := context.Background()
 	e := start(t, scriptgen.Template{}, fakeVendor{})
 	b := makeBrief(t, e.store, 3, 0)
-	if err := jobs.EnqueueWriteScripts(ctx, e.client, b.ID); err != nil {
+	if _, err := jobs.EnqueueWriteScripts(ctx, e.client, b.ID); err != nil {
 		t.Fatal(err)
 	}
 	if ev := e.wait(t, 1)[0]; ev.Kind != river.EventKindJobCompleted {
@@ -171,7 +177,7 @@ func TestMakeVideosWithinCap(t *testing.T) {
 	jobs.EnqueueWriteScripts(ctx, e.client, b.ID)
 	e.wait(t, 1)
 
-	n, err := jobs.EnqueueVideos(ctx, e.store, e.client, factory(v), b.ID, "fake")
+	n, _, err := jobs.EnqueueVideos(ctx, e.store, e.client, factory(v), b.ID, "fake")
 	if err != nil || n != 3 {
 		t.Fatalf("queued %d, %v", n, err)
 	}
@@ -216,7 +222,7 @@ func TestFailedVideoIsRecordedAndNotRetried(t *testing.T) {
 	b := makeBrief(t, e.store, 1, 0)
 	jobs.EnqueueWriteScripts(ctx, e.client, b.ID)
 	e.wait(t, 1)
-	if _, err := jobs.EnqueueVideos(ctx, e.store, e.client, factory(v), b.ID, "fake"); err != nil {
+	if _, _, err := jobs.EnqueueVideos(ctx, e.store, e.client, factory(v), b.ID, "fake"); err != nil {
 		t.Fatal(err)
 	}
 	ev := e.wait(t, 1)[0]
@@ -235,7 +241,7 @@ func TestEnqueueVideosRefusesUnsetVendor(t *testing.T) {
 	b := makeBrief(t, e.store, 1, 0)
 	jobs.EnqueueWriteScripts(ctx, e.client, b.ID)
 	e.wait(t, 1)
-	if _, err := jobs.EnqueueVideos(ctx, e.store, e.client, factory(fakeVendor{}), b.ID, "heygen"); err == nil || !strings.Contains(err.Error(), "not set up") {
+	if _, _, err := jobs.EnqueueVideos(ctx, e.store, e.client, factory(fakeVendor{}), b.ID, "heygen"); err == nil || !strings.Contains(err.Error(), "not set up") {
 		t.Fatalf("err = %v", err)
 	}
 	if videos, _ := e.store.ListVideos(ctx, b.ID); len(videos) != 0 {

@@ -33,8 +33,8 @@ func TestMigrateUpDownUp(t *testing.T) {
 			app++
 		}
 	}
-	if river == 0 || app != 1 {
-		t.Fatalf("first run applied %d river and %d app migrations, want >0 and 1: %+v", river, app, steps)
+	if river == 0 || app != 2 {
+		t.Fatalf("first run applied %d river and %d app migrations, want >0 and 2: %+v", river, app, steps)
 	}
 
 	// A second run has nothing to do.
