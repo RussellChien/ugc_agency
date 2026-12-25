@@ -1,0 +1,29 @@
+# Local development database. Start it with: docker compose up -d
+# It listens only on this computer (127.0.0.1), so the password below is a
+# throwaway local value, not a secret. Never reuse it anywhere else.
+#
+# Databases: ugc (the app) and ugc_test (automated tests).
+#   DATABASE_URL=postgres://ugc:ugc_local_dev@localhost:5432/ugc?sslmode=disable
+#   TEST_DATABASE_URL=postgres://ugc:ugc_local_dev@localhost:5432/ugc_test?sslmode=disable
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: ugc
+      POSTGRES_PASSWORD: ugc_local_dev
+      POSTGRES_DB: ugc
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      # Postgres 18+ images keep data under /var/lib/postgresql.
+      - pgdata:/var/lib/postgresql
+      # Runs only when the data volume is first created.
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ugc -d ugc"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pgdata:

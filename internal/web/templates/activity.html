@@ -1,0 +1,25 @@
+{{define "activity"}}
+<section id="activity" {{if htmx}}hx-get="/briefs/{{.Brief.ID}}/activity" hx-trigger="every 3s" hx-swap="outerHTML"{{end}}>
+<h2>Scripts</h2>
+{{if .Scripts}}
+<table>
+<thead><tr><th>#</th><th>Script</th><th>Claims</th><th>Checks</th></tr></thead>
+<tbody>
+{{range .Scripts}}<tr><td>{{.ID}}</td><td><b>{{.Script.Hook}}</b> {{.Script.Body}} <i>{{.Script.CTA}}</i></td><td>{{join .Script.ClaimIDs ", "}}</td>
+<td>{{if .Usable}}<span class="ok">Passed</span>{{else}}<span class="bad">{{join .Problems "; "}}</span>{{end}}</td></tr>
+{{end}}</tbody>
+</table>
+{{else}}<p>No scripts yet.</p>{{end}}
+<h2>Videos</h2>
+<p>Committed spend: {{usd .SpentUSD}}{{if .Brief.MaxUSD}} of {{usd .Brief.MaxUSD}} cap{{end}}</p>
+{{if .Videos}}
+<table>
+<thead><tr><th>#</th><th>Script</th><th>Vendor</th><th>Status</th><th>Estimate</th><th>Cost</th><th>File or error</th></tr></thead>
+<tbody>
+{{range .Videos}}<tr><td>{{.ID}}</td><td>{{.ScriptID}}</td><td>{{.Vendor}}</td><td class="status-{{.Status}}">{{.Status}}</td><td>{{usd .EstimateUSD}}</td><td>{{usd .CostUSD}}</td><td>{{if .FilePath}}<code>{{.FilePath}}</code>{{else}}{{.Error}}{{end}}</td></tr>
+{{end}}</tbody>
+</table>
+{{else}}<p>No videos yet.</p>{{end}}
+{{if not htmx}}<p><a href="/briefs/{{.Brief.ID}}">Refresh</a></p>{{end}}
+</section>
+{{end}}

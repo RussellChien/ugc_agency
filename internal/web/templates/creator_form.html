@@ -1,0 +1,29 @@
+{{define "title"}}{{if .ID}}Edit creator{{else}}Add a creator{{end}}{{end}}
+{{define "content"}}
+<h1>{{if .ID}}Edit {{.Input.Name}}{{else}}Add a creator{{end}}</h1>
+{{with .Problems}}<div class="problems" role="alert"><p>Please fix:</p><ul>{{range .}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
+<form method="post" action="{{if .ID}}/creators/{{.ID}}{{else}}/creators{{end}}">
+<fieldset><legend>Persona</legend>
+<label>Name <input name="name" value="{{.Input.Name}}" required></label>
+<label>Niche <input name="niche" value="{{.Input.Niche}}" required placeholder="Smart home"></label>
+<label>Voice <input name="voice" value="{{.Input.Voice}}" placeholder="Warm, clear, a little playful"></label>
+<label>Look <input name="look" value="{{.Input.Look}}" placeholder="Late 20s, casual, bright apartment"></label>
+<label class="check"><input type="checkbox" name="active" {{if .Input.Active}}checked{{end}}> Active</label>
+</fieldset>
+<fieldset><legend>Open model (InfiniteTalk)</legend>
+<p class="hint">Choices only. API keys stay in environment variables.</p>
+{{with .Input.VendorSettings.InfiniteTalk}}
+<label>Face image path <input name="face_image" value="{{.FaceImage}}" placeholder="assets/nova-face.png"></label>
+<label>ElevenLabs voice ID <input name="voice_id" value="{{.VoiceID}}"></label>
+<label>Voice model <input name="voice_model" value="{{.VoiceModel}}"></label>
+<label>Size <select name="size">
+<option value="720p" {{if eq .Size "720p"}}selected{{end}}>720p</option>
+<option value="480p" {{if eq .Size "480p"}}selected{{end}}>480p</option>
+</select></label>
+<label>Voice cost per 1,000 characters (USD) <input name="voice_usd_per_1k_chars" inputmode="decimal" value="{{.VoiceUSDPer1KChars}}"></label>
+{{end}}
+<label>R2 bucket <input name="r2_bucket" value="{{.Bucket}}"></label>
+</fieldset>
+<p><button type="submit">Save</button> <a href="/creators">Cancel</a></p>
+</form>
+{{end}}

@@ -1,0 +1,25 @@
+{{define "title"}}{{.A.Brief.Product}}{{end}}
+{{define "content"}}
+{{$b := .A.Brief}}
+<p><a href="/briefs">← Briefs</a></p>
+<h1>{{$b.Product}}</h1>
+{{with .Msg}}<p class="msg" role="status">{{.}}</p>{{end}}
+<dl class="facts">
+<dt>Client</dt><dd>{{$b.ClientName}}</dd>
+<dt>Creator</dt><dd><a href="/creators/{{$b.Creator.ID}}">{{$b.Creator.Name}}</a> · {{$b.Creator.Niche}}</dd>
+<dt>Deliverables</dt><dd>{{$b.Variants}} variants · {{$b.Seconds}}s · {{$b.AspectRatio}}</dd>
+<dt>Spending cap</dt><dd>{{if $b.MaxUSD}}{{usd $b.MaxUSD}}{{else}}None{{end}}</dd>
+{{with $b.Facts}}<dt>Facts</dt><dd>{{join . "; "}}</dd>{{end}}
+</dl>
+<h2>Approved claims</h2>
+<ul class="claims">{{range $b.Claims}}<li><code>{{.ID}}</code> {{.Text}}</li>{{end}}</ul>
+<h2>Actions</h2>
+<div class="actions">
+<form method="post" action="/briefs/{{$b.ID}}/scripts"><button type="submit">Write {{$b.Variants}} scripts</button></form>
+<form method="post" action="/briefs/{{$b.ID}}/videos">
+<label>Make videos for usable scripts with <select name="vendor">{{range .Vendors}}<option>{{.}}</option>{{end}}</select></label>
+<button type="submit">Queue videos</button>
+</form>
+</div>
+{{template "activity" .A}}
+{{end}}
