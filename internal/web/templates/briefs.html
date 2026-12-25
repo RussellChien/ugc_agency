@@ -1,0 +1,14 @@
+{{define "title"}}Briefs{{end}}
+{{define "content"}}
+<h1>Briefs</h1>
+{{with .Msg}}<p class="msg" role="status">{{.}}</p>{{end}}
+<p><a class="button" href="/briefs/new">New brief</a></p>
+{{if .Briefs}}
+<table>
+<thead><tr><th>Product</th><th>Client</th><th>Creator</th><th>Scripts</th><th>Videos</th><th>Created</th></tr></thead>
+<tbody>
+{{range .Briefs}}<tr><td><a href="/briefs/{{.ID}}">{{.Product}}</a></td><td>{{.ClientName}}</td><td>{{.CreatorName}}</td><td>{{.Scripts}}</td><td>{{.Videos}}</td><td>{{.CreatedAt.Format "Jan 2, 2006"}}</td></tr>
+{{end}}</tbody>
+</table>
+{{else}}<p>No briefs yet. <a href="/creators">Add a creator</a> first if you haven't.</p>{{end}}
+{{end}}

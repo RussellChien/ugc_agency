@@ -1,0 +1,31 @@
+{{define "title"}}New brief{{end}}
+{{define "content"}}
+<h1>New brief</h1>
+{{with .Problems}}<div class="problems" role="alert"><p>Please fix:</p><ul>{{range .}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
+{{if not .Creators}}<p>Add a creator first: <a href="/creators/new">Add a creator</a>.</p>{{else}}
+{{$v := .Values}}{{$sel := $v.Get "creator_id"}}
+<form method="post" action="/briefs">
+<label>Client <input name="client" value="{{$v.Get "client"}}" required></label>
+<label>Product <input name="product" value="{{$v.Get "product"}}" required></label>
+<label>Creator <select name="creator_id" required>
+<option value="">Choose…</option>
+{{range .Creators}}<option value="{{.ID}}" {{if eq (printf "%d" .ID) $sel}}selected{{end}}>{{.Name}} · {{.Niche}}{{if not .Active}} (inactive){{end}}</option>
+{{end}}</select></label>
+<label>Product facts, one per line <textarea name="facts" rows="3">{{$v.Get "facts"}}</textarea></label>
+<label>Approved claims, one per line (scripts may only use these) <textarea name="claims" rows="5" required>{{$v.Get "claims"}}</textarea></label>
+<label>Claims approved by <input name="approved_by" value="{{$v.Get "approved_by"}}" placeholder="Name at the client"></label>
+<div class="row">
+<label>Variants <input name="variants" type="number" min="1" max="20" value="{{$v.Get "variants"}}"></label>
+<label>Length (seconds) <input name="seconds" type="number" min="5" max="90" value="{{$v.Get "seconds"}}"></label>
+<label>Aspect ratio <select name="aspect_ratio">
+{{$ar := $v.Get "aspect_ratio"}}
+<option value="9:16" {{if eq $ar "9:16"}}selected{{end}}>9:16</option>
+<option value="1:1" {{if eq $ar "1:1"}}selected{{end}}>1:1</option>
+<option value="16:9" {{if eq $ar "16:9"}}selected{{end}}>16:9</option>
+</select></label>
+<label>Spending cap (USD, 0 = none) <input name="max_usd" inputmode="decimal" value="{{$v.Get "max_usd"}}"></label>
+</div>
+<p><button type="submit">Create brief</button> <a href="/briefs">Cancel</a></p>
+</form>
+{{end}}
+{{end}}

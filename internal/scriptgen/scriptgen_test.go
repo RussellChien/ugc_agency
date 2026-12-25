@@ -2,6 +2,7 @@ package scriptgen
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
 	"ugc-agency/internal/core"
@@ -41,5 +42,34 @@ func TestFromBrief(t *testing.T) {
 	got, err := (FromBrief{}).Write(context.Background(), b)
 	if err != nil || len(got) != 1 {
 		t.Errorf("Write() = %v, %v; want 1 script", got, err)
+	}
+}
+
+func TestTemplateWritesCompliantScripts(t *testing.T) {
+	b, err := core.LoadBrief(filepath.Join("..", "..", "briefs", "example-smart-plug.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Variants = 5
+	scripts, err := Template{}.Write(context.Background(), b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(scripts) != 5 {
+		t.Fatalf("got %d scripts, want 5", len(scripts))
+	}
+	hooks := map[string]bool{}
+	for i, s := range scripts {
+		if p := core.CheckScript(b, s); len(p) > 0 {
+			t.Errorf("script %d fails checks: %v", i, p)
+		}
+		hooks[s.Hook] = true
+	}
+	if len(hooks) != 5 {
+		t.Errorf("hooks repeat: %v", hooks)
+	}
+	b.ApprovedClaims = nil
+	if _, err := (Template{}).Write(context.Background(), b); err == nil {
+		t.Error("expected an error with no approved claims")
 	}
 }

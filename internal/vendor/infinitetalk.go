@@ -49,8 +49,10 @@ func NewInfiniteTalk(ctx context.Context, s Settings) (*InfiniteTalk, error) {
 	var problems []string
 	if it.FaceImage == "" {
 		problems = append(problems, "infinitetalk.face_image is empty")
-	} else if _, err := os.Stat(it.FaceImage); err != nil {
+	} else if fi, err := os.Stat(it.FaceImage); err != nil {
 		problems = append(problems, fmt.Sprintf("face image %s not found", it.FaceImage))
+	} else if !fi.Mode().IsRegular() || !imageExts[strings.ToLower(filepath.Ext(it.FaceImage))] {
+		problems = append(problems, fmt.Sprintf("face image %s must be a .png, .jpg or .webp file", it.FaceImage))
 	}
 	if it.VoiceID == "" {
 		problems = append(problems, "infinitetalk.voice_id is empty (see -list elevenlabs)")

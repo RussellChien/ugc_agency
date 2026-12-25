@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{block "title" .}}UGC agency{{end}} · UGC agency</title>
+<link rel="stylesheet" href="/static/app.css">
+{{if htmx}}<script src="/static/htmx.min.js" defer></script>{{end}}
+</head>
+<body>
+<header><nav><strong>UGC agency</strong> <a href="/briefs">Briefs</a> <a href="/creators">Creators</a></nav></header>
+<main>
+{{block "content" .}}{{end}}
+</main>
+</body>
+</html>

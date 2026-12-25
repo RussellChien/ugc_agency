@@ -1,0 +1,14 @@
+{{define "title"}}Creators{{end}}
+{{define "content"}}
+<h1>Creators</h1>
+{{with .Msg}}<p class="msg" role="status">{{.}}</p>{{end}}
+<p><a class="button" href="/creators/new">Add a creator</a></p>
+{{if .Creators}}
+<table>
+<thead><tr><th>Name</th><th>Niche</th><th>Voice</th><th>Status</th></tr></thead>
+<tbody>
+{{range .Creators}}<tr><td><a href="/creators/{{.ID}}">{{.Name}}</a></td><td>{{.Niche}}</td><td>{{.Voice}}</td><td>{{if .Active}}Active{{else}}Inactive{{end}}</td></tr>
+{{end}}</tbody>
+</table>
+{{else}}<p>No creators yet.</p>{{end}}
+{{end}}
