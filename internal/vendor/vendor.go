@@ -18,6 +18,7 @@ type Request struct {
 	Variant     int
 	Script      core.Script
 	Creator     core.Creator
+	Product     string
 	Seconds     int
 	AspectRatio string
 	OutPath     string
@@ -35,18 +36,35 @@ type Generator interface {
 	Generate(ctx context.Context, req Request) (Result, error)
 }
 
-var registry = map[string]func() (Generator, error){
-	"mock":  func() (Generator, error) { return NewMock("mock", "0x3A3A55") },
-	"mock2": func() (Generator, error) { return NewMock("mock2", "0xE0441F") },
+// Estimator is implemented by vendors that can price a video before making it.
+// Vendors without it are treated as free (the mocks).
+type Estimator interface {
+	EstimateUSD(req Request) float64
 }
 
-// New returns the vendor registered under name.
-func New(name string) (Generator, error) {
+// EstimateUSD prices req on g, or 0 if g cannot estimate.
+func EstimateUSD(g Generator, req Request) float64 {
+	if e, ok := g.(Estimator); ok {
+		return e.EstimateUSD(req)
+	}
+	return 0
+}
+
+type factory func(ctx context.Context, s Settings) (Generator, error)
+
+var registry = map[string]factory{
+	"mock":         func(context.Context, Settings) (Generator, error) { return NewMock("mock", "0x3A3A55") },
+	"mock2":        func(context.Context, Settings) (Generator, error) { return NewMock("mock2", "0xE0441F") },
+	"infinitetalk": func(ctx context.Context, s Settings) (Generator, error) { return NewInfiniteTalk(ctx, s) },
+}
+
+// New returns the vendor registered under name, set up from s.
+func New(ctx context.Context, name string, s Settings) (Generator, error) {
 	newGen, ok := registry[name]
 	if !ok {
 		return nil, fmt.Errorf("unknown vendor %q (available: %v)", name, Names())
 	}
-	return newGen()
+	return newGen(ctx, s)
 }
 
 // Names lists the registered vendors.

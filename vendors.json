@@ -1,0 +1,12 @@
+{
+  "infinitetalk": {
+    "face_image": "assets/creator-face.png",
+    "voice_id": "",
+    "voice_model": "eleven_v4",
+    "size": "720p",
+    "voice_usd_per_1k_chars": 0
+  },
+  "r2": {
+    "bucket": "ugc-bakeoff"
+  }
+}
