@@ -28,6 +28,8 @@ type Row struct {
 	GenSeconds   float64 `json:"gen_seconds"`
 	VideoSeconds float64 `json:"video_seconds"`
 	Error        string  `json:"error,omitempty"`
+	// Skipped is set when the job was not run because of the spending cap.
+	Skipped bool `json:"skipped,omitempty"`
 }
 
 // Config is one bake-off run.
@@ -40,6 +42,52 @@ type Config struct {
 	RunID string
 	// Probe measures a finished video's duration; optional.
 	Probe func(ctx context.Context, path string) (float64, error)
+	// MaxUSD stops the run from starting a video whose estimated cost would
+	// take total spend past it. 0 means no cap.
+	MaxUSD float64
+}
+
+// Job is one video the run will make.
+type Job struct {
+	Variant     int
+	Script      core.Script
+	Generator   vendor.Generator
+	EstimateUSD float64
+}
+
+// Plan lists every video a run would make, in order, with estimated costs.
+// It calls no vendor.
+func Plan(cfg Config) []Job {
+	var jobs []Job
+	for i, s := range cfg.Scripts {
+		for _, g := range cfg.Generators {
+			j := Job{Variant: i + 1, Script: s, Generator: g}
+			j.EstimateUSD = vendor.EstimateUSD(g, request(cfg, j, ""))
+			jobs = append(jobs, j)
+		}
+	}
+	return jobs
+}
+
+// TotalUSD adds up the jobs' estimates.
+func TotalUSD(jobs []Job) float64 {
+	var t float64
+	for _, j := range jobs {
+		t += j.EstimateUSD
+	}
+	return round2(t)
+}
+
+func request(cfg Config, j Job, out string) vendor.Request {
+	return vendor.Request{
+		Variant:     j.Variant,
+		Script:      j.Script,
+		Creator:     cfg.Brief.Creator,
+		Product:     cfg.Brief.Product,
+		Seconds:     cfg.Brief.Seconds,
+		AspectRatio: cfg.Brief.AspectRatio,
+		OutPath:     out,
+	}
 }
 
 // Report is what a run produced.
@@ -70,15 +118,27 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 
 	rep := Report{RunDir: runDir}
 	var runErr error
-loop:
-	for i, s := range cfg.Scripts {
-		for _, g := range cfg.Generators {
-			if err := ctx.Err(); err != nil {
-				runErr = err
-				break loop
-			}
-			rep.Rows = append(rep.Rows, generate(ctx, cfg, runDir, i+1, s, g))
+	var spent float64
+	for _, j := range Plan(cfg) {
+		if err := ctx.Err(); err != nil {
+			runErr = err
+			break
 		}
+		if cfg.MaxUSD > 0 && spent+j.EstimateUSD > cfg.MaxUSD {
+			rep.Rows = append(rep.Rows, Row{
+				Variant: j.Variant, Vendor: j.Generator.Name(), Skipped: true,
+				Error: fmt.Sprintf("skipped: estimated $%.2f would take spend past the $%.2f cap ($%.2f spent)", j.EstimateUSD, cfg.MaxUSD, spent),
+			})
+			continue
+		}
+		row := generate(ctx, cfg, runDir, j)
+		// A failed job may still be billed, so count its estimate.
+		if row.Error != "" {
+			spent += j.EstimateUSD
+		} else {
+			spent += row.CostUSD
+		}
+		rep.Rows = append(rep.Rows, row)
 	}
 	if err := writeJSON(filepath.Join(runDir, "results.json"), rep.Rows); err != nil {
 		return rep, err
@@ -89,20 +149,14 @@ loop:
 	return rep, runErr
 }
 
-func generate(ctx context.Context, cfg Config, runDir string, variant int, s core.Script, g vendor.Generator) Row {
-	rel := filepath.Join("videos", fmt.Sprintf("v%02d-%s.mp4", variant, g.Name()))
+func generate(ctx context.Context, cfg Config, runDir string, j Job) Row {
+	g := j.Generator
+	rel := filepath.Join("videos", fmt.Sprintf("v%02d-%s.mp4", j.Variant, g.Name()))
 	out := filepath.Join(runDir, rel)
-	row := Row{Variant: variant, Vendor: g.Name(), File: filepath.ToSlash(rel)}
+	row := Row{Variant: j.Variant, Vendor: g.Name(), File: filepath.ToSlash(rel)}
 
 	start := time.Now()
-	res, err := g.Generate(ctx, vendor.Request{
-		Variant:     variant,
-		Script:      s,
-		Creator:     cfg.Brief.Creator,
-		Seconds:     cfg.Brief.Seconds,
-		AspectRatio: cfg.Brief.AspectRatio,
-		OutPath:     out,
-	})
+	res, err := g.Generate(ctx, request(cfg, j, out))
 	row.GenSeconds = round2(time.Since(start).Seconds())
 	if err != nil {
 		row.Error = err.Error()
@@ -122,10 +176,10 @@ func generate(ctx context.Context, cfg Config, runDir string, variant int, s cor
 
 // VendorSummary totals one vendor's results.
 type VendorSummary struct {
-	Vendor        string
-	OK, Failed    int
-	TotalCostUSD  float64
-	AvgGenSeconds float64
+	Vendor              string
+	OK, Failed, Skipped int
+	TotalCostUSD        float64
+	AvgGenSeconds       float64
 }
 
 // Summary groups the rows by vendor, sorted by name.
@@ -137,6 +191,10 @@ func (r Report) Summary() []VendorSummary {
 		if !ok {
 			s = &VendorSummary{Vendor: row.Vendor}
 			byVendor[row.Vendor] = s
+		}
+		if row.Skipped {
+			s.Skipped++
+			continue
 		}
 		if row.Error != "" {
 			s.Failed++
