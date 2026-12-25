@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -45,7 +46,8 @@ func (f *fakeStore) Put(_ context.Context, key, path, contentType string) (strin
 }
 
 // fakeRunPod answers runsync with the given statuses in turn: the first from
-// runsync, the rest from status polls.
+// runsync, the rest from status polls. A status like "HTTP503" makes that
+// call fail with that HTTP code.
 func fakeRunPod(t *testing.T, statuses ...string) (*httptest.Server, *map[string]any) {
 	t.Helper()
 	var body map[string]any
@@ -73,6 +75,12 @@ func fakeRunPod(t *testing.T, statuses ...string) (*httptest.Server, *map[string
 		}
 		st := statuses[min(calls, len(statuses)-1)]
 		calls++
+		// "HTTP503" and the like answer that call with that HTTP status.
+		if code, ok := strings.CutPrefix(st, "HTTP"); ok {
+			n, _ := strconv.Atoi(code)
+			http.Error(w, "fake error", n)
+			return
+		}
 		resp := map[string]any{"id": "job-1", "status": st}
 		switch st {
 		case "COMPLETED":
@@ -216,5 +224,26 @@ func TestLoadSettingsResolvesFaceImage(t *testing.T) {
 func TestRepoSettingsFileLoads(t *testing.T) {
 	if _, err := LoadSettings(filepath.Join("..", "..", "vendors.json")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestInfiniteTalkRetriesTransientStatusErrors(t *testing.T) {
+	srv, _ := fakeRunPod(t, "IN_PROGRESS", "HTTP503", "HTTP429", "COMPLETED")
+	v, _, _ := newTestInfiniteTalk(t, srv.URL)
+	req := testRequest(t)
+	if _, err := v.Generate(context.Background(), req); err != nil {
+		t.Fatalf("a 503 and a 429 while waiting should be retried, got: %v", err)
+	}
+	if _, err := os.Stat(req.OutPath); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInfiniteTalkStopsOnClientStatusError(t *testing.T) {
+	srv, _ := fakeRunPod(t, "IN_PROGRESS", "HTTP404", "COMPLETED")
+	v, _, _ := newTestInfiniteTalk(t, srv.URL)
+	_, err := v.Generate(context.Background(), testRequest(t))
+	if err == nil || !strings.Contains(err.Error(), "HTTP 404") {
+		t.Fatalf("a 404 while waiting should fail at once, got: %v", err)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -47,7 +48,9 @@ func run() error {
 	if *list != "" {
 		return listOptions(ctx, *list)
 	}
-	settings, err := vendor.LoadSettings(*settingsPath)
+	settingsGiven := false
+	flag.Visit(func(f *flag.Flag) { settingsGiven = settingsGiven || f.Name == "settings" })
+	settings, err := loadSettings(*settingsPath, settingsGiven)
 	if err != nil {
 		return err
 	}
@@ -173,4 +176,16 @@ func listOptions(ctx context.Context, what string) error {
 	default:
 		return fmt.Errorf("-list supports: elevenlabs (not %q)", what)
 	}
+}
+
+// loadSettings reads the vendor settings file. When the default file is
+// missing it returns empty settings, so runs that use only the mock vendors
+// work from any folder; a vendor that needs settings then says what is
+// missing. A file named with -settings must exist.
+func loadSettings(path string, given bool) (vendor.Settings, error) {
+	s, err := vendor.LoadSettings(path)
+	if err != nil && !given && errors.Is(err, fs.ErrNotExist) {
+		return vendor.Settings{}, nil
+	}
+	return s, err
 }

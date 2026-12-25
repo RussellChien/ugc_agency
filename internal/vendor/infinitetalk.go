@@ -143,6 +143,11 @@ func (v *InfiniteTalk) Generate(ctx context.Context, req Request) (Result, error
 	if job.Status == "IN_QUEUE" || job.Status == "IN_PROGRESS" {
 		err := poll(ctx, v.pollEvery(), v.timeout(), func(ctx context.Context) (bool, error) {
 			if err := doJSON(ctx, v.HTTP, http.MethodGet, v.base()+"/status/"+job.ID, v.auth(), nil, &job); err != nil {
+				// The job is running and billed, so a passing network or
+				// server error must not abandon it: keep waiting.
+				if transient(ctx, err) {
+					return false, nil
+				}
 				return false, err
 			}
 			return job.Status != "IN_QUEUE" && job.Status != "IN_PROGRESS", nil

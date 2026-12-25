@@ -128,9 +128,10 @@ func TestRunStopsAtSpendingCap(t *testing.T) {
 	cfg := Config{
 		Brief:   core.Brief{Seconds: 10},
 		Scripts: []core.Script{{Hook: "a"}, {Hook: "b"}, {Hook: "c"}},
-		// Each video is estimated at $0.50 and charged $0.40. With a $1.00
-		// cap: video 1 runs (spent 0.40), video 2 runs (0.80), video 3 would
-		// reach 1.30, so it is skipped. The free vendor always runs.
+		// Each video is estimated at $0.50 and charged $0.40; the cap counts
+		// the larger, $0.50. With a $1.00 cap: video 1 runs (spent 0.50),
+		// video 2 runs (1.00), video 3 would reach 1.50, so it is skipped.
+		// The free vendor always runs.
 		Generators: []vendor.Generator{pricedGen{fakeGen{name: "paid", cost: 0.4}, 0.5}, fakeGen{name: "free"}},
 		OutDir:     dir,
 		RunID:      "cap",
@@ -173,5 +174,24 @@ func TestFailedJobCountsTowardCap(t *testing.T) {
 	}
 	if len(rep.Rows) != 2 || rep.Rows[0].Skipped || !rep.Rows[1].Skipped {
 		t.Fatalf("rows = %+v (a failed $0.60 job should still count, so the second is skipped)", rep.Rows)
+	}
+}
+
+func TestCapCountsEstimateWhenVendorReportsNoCost(t *testing.T) {
+	cfg := Config{
+		Brief:   core.Brief{Seconds: 10},
+		Scripts: []core.Script{{Hook: "a"}, {Hook: "b"}, {Hook: "c"}},
+		// The vendor reports $0 for each video but is estimated at $0.50.
+		Generators: []vendor.Generator{pricedGen{fakeGen{name: "silent", cost: 0}, 0.5}},
+		OutDir:     t.TempDir(),
+		RunID:      "nocost",
+		MaxUSD:     1,
+	}
+	rep, err := Run(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Rows) != 3 || rep.Rows[0].Skipped || rep.Rows[1].Skipped || !rep.Rows[2].Skipped {
+		t.Fatalf("rows = %+v (a $0 report should still count the $0.50 estimate, so the third is skipped)", rep.Rows)
 	}
 }

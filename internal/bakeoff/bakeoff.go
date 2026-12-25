@@ -132,12 +132,10 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 			continue
 		}
 		row := generate(ctx, cfg, runDir, j)
-		// A failed job may still be billed, so count its estimate.
-		if row.Error != "" {
-			spent += j.EstimateUSD
-		} else {
-			spent += row.CostUSD
-		}
+		// Count the larger of the reported cost and the estimate: a vendor
+		// may report no cost for a video it bills, and a failed job (cost 0)
+		// may still be billed.
+		spent += max(row.CostUSD, j.EstimateUSD)
 		rep.Rows = append(rep.Rows, row)
 	}
 	if err := writeJSON(filepath.Join(runDir, "results.json"), rep.Rows); err != nil {

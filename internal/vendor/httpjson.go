@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -121,6 +123,20 @@ func poll(ctx context.Context, interval, timeout time.Duration, check func(conte
 		case <-time.After(interval):
 		}
 	}
+}
+
+// transient reports whether err is worth retrying: a network failure, or an
+// HTTP 429 or 5xx response. Context cancellation and other 4xx are not.
+func transient(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	var ae *apiError
+	if errors.As(err, &ae) {
+		return ae.Status == http.StatusTooManyRequests || ae.Status >= 500
+	}
+	var ue *url.Error
+	return errors.As(err, &ue)
 }
 
 func truncate(s string, n int) string {
